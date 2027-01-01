@@ -80,6 +80,19 @@ export const Header: React.FC = () => {
             </NavLink>
 
             <NavLink
+              to="/learn"
+              className={({ isActive }) =>
+                `text-sm font-medium py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                  isActive
+                    ? 'border-[var(--accent)] text-[var(--ink)] font-semibold'
+                    : 'border-transparent text-[var(--text-muted)] hover:text-[var(--ink)]'
+                }`
+              }
+            >
+              Learn
+            </NavLink>
+
+            <NavLink
               to="/progress"
               className={({ isActive }) =>
                 `text-sm font-medium py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
@@ -223,6 +236,16 @@ export const Header: React.FC = () => {
               }
             >
               Practice
+            </NavLink>
+            <NavLink
+              to="/learn"
+              className={({ isActive }) =>
+                `font-display text-3xl font-extrabold tracking-tight ${
+                  isActive ? 'text-[var(--accent-ink)] underline' : 'text-[var(--ink)]'
+                }`
+              }
+            >
+              Learn
             </NavLink>
             <NavLink
               to="/progress"

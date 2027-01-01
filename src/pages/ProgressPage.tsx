@@ -1,29 +1,43 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowUpDown, Download, Trash2, Upload } from 'lucide-react';
+import {
+  ArrowUpDown,
+  BookOpen,
+  CheckCircle2,
+  Download,
+  Play,
+  Target,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import {
   CATEGORIES,
+  getDailyChallenge,
+  getLevelLabel,
   type DifficultyLevel,
   type StandardCategorySlug,
   type TestDuration,
 } from '../data/content';
 import {
   BADGE_DEFINITIONS,
+  computeMasterySummary,
   formatLocalDateIso,
   rankErrorKeys,
   rankSlowKeys,
 } from '../engine/scoring';
 import { exportAllData, importAllData } from '../engine/storage';
+import type { BadgeCategory } from '../engine/types';
 import { QwertyHeatmap } from '../components/QwertyHeatmap';
 import { useApp } from '../context/AppContext';
 import { useDocumentMeta } from '../hooks/useDocumentMeta';
 
 type SortField = 'timestamp' | 'category' | 'duration' | 'level' | 'netWpm' | 'accuracy';
+type BadgeStatusFilter = 'all' | 'earned' | 'locked';
 
 export const ProgressPage: React.FC = () => {
   useDocumentMeta(
     'Progress & Analytics',
-    'Track your WPM over time, personal bests, 26-week practice calendar, slow keys, and developer level.'
+    'Track your WPM over time, mastery across tracks, 26-week calendar, badges with live progress, and developer level.'
   );
 
   const {
@@ -33,6 +47,11 @@ export const ProgressPage: React.FC = () => {
     longestStreak,
     levelInfo,
     badges,
+    badgeProgressList,
+    masteredItems,
+    isDailyChallengeDoneToday,
+    dailyChallengeDates,
+    bestCombo,
     personalBests,
     deleteResult,
     refreshFromStorage,
@@ -40,6 +59,8 @@ export const ProgressPage: React.FC = () => {
 
   const [pbFilterLevel, setPbFilterLevel] = useState<'all' | DifficultyLevel>('all');
   const [chartRange, setChartRange] = useState<'7d' | '30d' | 'all'>('30d');
+  const [badgeStatusFilter, setBadgeStatusFilter] = useState<BadgeStatusFilter>('all');
+  const [badgeCategoryFilter, setBadgeCategoryFilter] = useState<'all' | BadgeCategory>('all');
   const [hoveredCalendarDay, setHoveredCalendarDay] = useState<{
     date: string;
     count: number;
@@ -52,6 +73,27 @@ export const ProgressPage: React.FC = () => {
   } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const todayIso = formatLocalDateIso(Date.now());
+  const dailyChallenge = useMemo(() => getDailyChallenge(todayIso), [todayIso]);
+  const masterySummary = useMemo(
+    () => computeMasterySummary(masteredItems),
+    [masteredItems]
+  );
+
+  const filteredBadges = useMemo(() => {
+    return badgeProgressList.filter((entry) => {
+      if (badgeStatusFilter === 'earned' && !entry.unlocked) return false;
+      if (badgeStatusFilter === 'locked' && entry.unlocked) return false;
+      if (
+        badgeCategoryFilter !== 'all' &&
+        entry.badge.category !== badgeCategoryFilter
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [badgeProgressList, badgeStatusFilter, badgeCategoryFilter]);
 
   const totalPracticeSeconds = useMemo(
     () => results.reduce((acc, r) => acc + (r.elapsedSeconds || r.duration), 0),
@@ -107,7 +149,6 @@ export const ProgressPage: React.FC = () => {
     const today = new Date();
     today.setHours(12, 0, 0, 0);
 
-    // Align end of 26-week grid to today
     const totalDays = 26 * 7;
     const startDate = new Date(today.getTime() - (totalDays - 1) * 86400000);
 
@@ -240,10 +281,9 @@ export const ProgressPage: React.FC = () => {
         </div>
       )}
 
-      {/* NEW-USER EMPTY STATE when no tests have been saved yet */}
+      {/* NEW-USER EMPTY STATE */}
       {results.length === 0 && (
         <section className="paper-card p-8 sm:p-12 text-center space-y-6">
-          {/* Keycap-built illustration */}
           <div
             className="inline-flex flex-wrap items-center justify-center gap-2 mx-auto"
             aria-hidden="true"
@@ -264,21 +304,25 @@ export const ProgressPage: React.FC = () => {
           <div className="max-w-md mx-auto space-y-2">
             <h2 className="h3-display">No tests recorded on this device yet</h2>
             <p className="text-sm text-[var(--text-muted)]">
-              Complete a single typing session of at least 5 seconds to unlock your WPM trend chart, slow-key latency heatmap, and personal bests matrix.
+              Complete a single typing session to unlock your WPM trend chart, slow-key heatmap, mastery tracking, and 26 milestone badges.
             </p>
           </div>
-          <div>
+          <div className="flex flex-wrap items-center justify-center gap-3">
             <Link
               to="/practice"
               className="keycap-accent px-6 py-3 text-xs uppercase tracking-wider"
             >
               Take your first test
             </Link>
+            <Link to="/learn" className="keycap px-5 py-3 text-xs font-medium">
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>Browse Learn Hub</span>
+            </Link>
           </div>
         </section>
       )}
 
-      {/* 1. SUMMARY ROW: Level & Title with XP Bar, Streaks, Total Tests, Total Practice Time */}
+      {/* 1. SUMMARY ROW */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-5 paper-card p-6 flex flex-col justify-between">
           <div className="flex items-start justify-between gap-4">
@@ -312,42 +356,258 @@ export const ProgressPage: React.FC = () => {
 
         <div className="lg:col-span-7 grid grid-cols-2 sm:grid-cols-4 gap-4">
           <div className="paper-card p-5">
-            <span className="mono-label text-[var(--text-muted)] block">CURRENT STREAK</span>
+            <span className="mono-label text-[var(--text-muted)] block">STREAK</span>
             <span className="font-display font-extrabold text-4xl tabular-nums mt-2 block">
               {currentStreak}
               <span className="text-base font-mono-code font-normal text-[var(--text-muted)] ml-1">
                 d
               </span>
             </span>
+            <span className="text-[11px] font-mono-code text-[var(--text-muted)]">
+              best {longestStreak}d
+            </span>
           </div>
 
           <div className="paper-card p-5">
-            <span className="mono-label text-[var(--text-muted)] block">LONGEST STREAK</span>
-            <span className="font-display font-extrabold text-4xl tabular-nums mt-2 block">
-              {longestStreak}
-              <span className="text-base font-mono-code font-normal text-[var(--text-muted)] ml-1">
-                d
+            <span className="mono-label text-[var(--text-muted)] block">BEST FLOW</span>
+            <span className="font-display font-extrabold text-4xl tabular-nums mt-2 block text-[var(--accent-ink)]">
+              {bestCombo}
+              <span className="text-base font-mono-code font-normal text-[var(--text-muted)] ml-0.5">
+                x
               </span>
             </span>
-          </div>
-
-          <div className="paper-card p-5">
-            <span className="mono-label text-[var(--text-muted)] block">TOTAL TESTS</span>
-            <span className="font-display font-extrabold text-4xl tabular-nums mt-2 block">
-              {results.length}
+            <span className="text-[11px] font-mono-code text-[var(--text-muted)]">
+              clean keys
             </span>
           </div>
 
           <div className="paper-card p-5">
-            <span className="mono-label text-[var(--text-muted)] block">PRACTICE TIME</span>
+            <span className="mono-label text-[var(--text-muted)] block">MASTERED</span>
+            <span className="font-display font-extrabold text-4xl tabular-nums mt-2 block">
+              {masterySummary.totalMastered}
+            </span>
+            <span className="text-[11px] font-mono-code text-[var(--text-muted)]">
+              of {masterySummary.totalItems} items
+            </span>
+          </div>
+
+          <div className="paper-card p-5">
+            <span className="mono-label text-[var(--text-muted)] block">PRACTICE</span>
             <span className="font-display font-extrabold text-4xl tabular-nums mt-2 block">
               {formatDurationTotal(totalPracticeSeconds)}
+            </span>
+            <span className="text-[11px] font-mono-code text-[var(--text-muted)]">
+              {results.length} tests
             </span>
           </div>
         </div>
       </section>
 
-      {/* 2. PERSONAL BESTS TABLE: Category x Duration with Difficulty Filter */}
+      {/* 1b. DAILY MISSION + TRACK MASTERY MATRIX */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <section className="lg:col-span-5 paper-card p-6 flex flex-col justify-between gap-4">
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="mono-label text-[var(--accent-ink)] flex items-center gap-1.5">
+                <Target className="w-3.5 h-3.5" />
+                <span>DAILY MISSION</span>
+              </span>
+              <span className="font-mono-code text-xs text-[var(--text-muted)]">
+                {dailyChallengeDates.length} completed total
+              </span>
+            </div>
+            <h2 className="h3-display">{dailyChallenge.title}</h2>
+            <p className="text-sm text-[var(--text-muted)]">
+              {dailyChallenge.description}
+            </p>
+          </div>
+
+          {isDailyChallengeDoneToday ? (
+            <div className="inline-flex items-center gap-2 text-sm font-mono-code font-semibold text-[var(--success)]">
+              <CheckCircle2 className="w-4 h-4" />
+              <span>Completed today (+{dailyChallenge.bonusXp} XP earned)</span>
+            </div>
+          ) : (
+            <Link
+              to={`/practice?category=${dailyChallenge.category}&level=${dailyChallenge.level}&time=${dailyChallenge.duration}`}
+              className="keycap-accent px-4 py-2.5 text-xs uppercase tracking-wider self-start"
+            >
+              <Play className="w-3.5 h-3.5" />
+              <span>Launch Mission (+{dailyChallenge.bonusXp} XP)</span>
+            </Link>
+          )}
+        </section>
+
+        <section className="lg:col-span-7 paper-card p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="mono-label text-[var(--text-muted)] block">
+                LEARNING PROGRESS
+              </span>
+              <h2 className="h3-display mt-0.5">
+                Track mastery ({masterySummary.overallPercent}%)
+              </h2>
+            </div>
+            <Link to="/learn" className="keycap px-3 py-1.5 text-xs font-medium">
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>Open Learn Hub</span>
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {masterySummary.byCategory.map((stat) => {
+              const cat = standardCategories.find((c) => c.slug === stat.category);
+              return (
+                <Link
+                  key={stat.category}
+                  to={`/learn?category=${stat.category}`}
+                  className="p-3 rounded-[5px] border border-[var(--line)] bg-[var(--paper)] hover:border-[var(--ink)] transition-colors space-y-1.5"
+                >
+                  <div className="flex items-center justify-between text-xs font-mono-code">
+                    <span className="font-semibold text-[var(--ink)]">
+                      {cat?.name ?? stat.category}
+                    </span>
+                    <span className="text-[var(--text-muted)] tabular-nums">
+                      {stat.mastered}/{stat.total} ({stat.percent}%)
+                    </span>
+                  </div>
+                  <div className="w-full h-1.5 bg-[var(--card)] border border-[var(--line)] rounded-[2px] overflow-hidden">
+                    <div
+                      className="h-full bg-[var(--accent)] transition-all duration-300"
+                      style={{ width: `${stat.percent}%` }}
+                    />
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
+        </section>
+      </div>
+
+      {/* 2. BADGES SHOWCASE (26 badges with live progress bars & filters) */}
+      <section className="paper-card p-6 space-y-5">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <span className="mono-label text-[var(--text-muted)] block">
+              MILESTONES & ACHIEVEMENTS
+            </span>
+            <h2 className="h3-display mt-0.5">
+              Badges ({badges.length} / {BADGE_DEFINITIONS.length})
+            </h2>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Status filter */}
+            <div className="inline-flex items-center gap-1 p-0.5 border border-[var(--line)] rounded-[4px] bg-[var(--paper)]">
+              {(['all', 'earned', 'locked'] as BadgeStatusFilter[]).map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => setBadgeStatusFilter(s)}
+                  className={`px-2.5 py-1 text-xs font-mono-code capitalize rounded-[2px] ${
+                    badgeStatusFilter === s
+                      ? 'bg-[var(--ink)] text-[var(--paper)] font-semibold'
+                      : 'text-[var(--text-muted)] hover:text-[var(--ink)]'
+                  }`}
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
+
+            {/* Category filter */}
+            <div className="inline-flex flex-wrap items-center gap-1 p-0.5 border border-[var(--line)] rounded-[4px] bg-[var(--paper)]">
+              {(
+                [
+                  { id: 'all', label: 'All' },
+                  { id: 'speed', label: 'Speed' },
+                  { id: 'consistency', label: 'Habits' },
+                  { id: 'domain', label: 'Domains' },
+                  { id: 'learning', label: 'Learning' },
+                ] as const
+              ).map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setBadgeCategoryFilter(cat.id)}
+                  className={`px-2.5 py-1 text-xs font-mono-code rounded-[2px] ${
+                    badgeCategoryFilter === cat.id
+                      ? 'bg-[var(--ink)] text-[var(--paper)] font-semibold'
+                      : 'text-[var(--text-muted)] hover:text-[var(--ink)]'
+                  }`}
+                >
+                  {cat.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {filteredBadges.map(({ badge: b, current, target, percent, unlocked }) => (
+            <div
+              key={b.id}
+              className={`p-4 rounded-[6px] border flex flex-col justify-between gap-3 transition-colors ${
+                unlocked
+                  ? 'bg-[var(--card)] border-[var(--ink)]'
+                  : 'bg-[var(--paper)] border-dashed border-[var(--line)] opacity-80'
+              }`}
+            >
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-2.5">
+                  <span
+                    className={
+                      unlocked
+                        ? 'keycap-accent px-2.5 py-0.5 text-xs font-bold'
+                        : 'keycap px-2.5 py-0.5 text-xs text-[var(--text-muted)]'
+                    }
+                  >
+                    {b.glyph}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className={`mono-label text-[10px] ${
+                        b.tier === 'gold'
+                          ? 'text-[var(--gold)]'
+                          : 'text-[var(--text-muted)]'
+                      }`}
+                    >
+                      {b.tier}
+                    </span>
+                    <span aria-hidden="true" className="text-[var(--line)]">·</span>
+                    <span className="mono-label text-[10px] text-[var(--text-muted)]">
+                      {unlocked ? 'EARNED' : 'LOCKED'}
+                    </span>
+                  </div>
+                </div>
+                <h3 className="font-display font-bold text-base text-[var(--ink)]">
+                  {b.name}
+                </h3>
+                <p className="text-xs text-[var(--text-muted)] mt-1 leading-relaxed">
+                  {b.requirement}
+                </p>
+              </div>
+
+              <div className="space-y-1">
+                <div className="w-full h-1.5 bg-[var(--card)] border border-[var(--line)] rounded-[2px] overflow-hidden">
+                  <div
+                    className={`h-full transition-all duration-300 ${
+                      unlocked ? 'bg-[var(--success)]' : 'bg-[var(--accent)]'
+                    }`}
+                    style={{ width: `${percent}%` }}
+                  />
+                </div>
+                <div className="flex items-center justify-between text-[10px] font-mono-code text-[var(--text-muted)] tabular-nums">
+                  <span>{unlocked ? 'Complete' : `${current} / ${target}${b.unit ? ` ${b.unit}` : ''}`}</span>
+                  <span>{percent}%</span>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* 3. PERSONAL BESTS TABLE */}
       <section className="paper-card p-6">
         <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
           <div>
@@ -365,13 +625,13 @@ export const ProgressPage: React.FC = () => {
                 key={lvl}
                 type="button"
                 onClick={() => setPbFilterLevel(lvl)}
-                className={`px-3 py-1 text-xs font-mono-code capitalize rounded-[2px] ${
+                className={`px-3 py-1 text-xs font-mono-code rounded-[2px] ${
                   pbFilterLevel === lvl
                     ? 'bg-[var(--ink)] text-[var(--paper)] font-semibold'
                     : 'text-[var(--text-muted)] hover:text-[var(--ink)]'
                 }`}
               >
-                {lvl}
+                {lvl === 'all' ? 'All' : getLevelLabel(lvl)}
               </button>
             ))}
           </div>
@@ -436,9 +696,8 @@ export const ProgressPage: React.FC = () => {
         </div>
       </section>
 
-      {/* 3. WPM OVER TIME CHART + 4. PRACTICE CALENDAR (26 WEEKS) */}
+      {/* 4. WPM OVER TIME CHART + PRACTICE CALENDAR */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* WPM Over Time */}
         <section className="lg:col-span-6 paper-card p-6 flex flex-col justify-between">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div>
@@ -571,7 +830,6 @@ export const ProgressPage: React.FC = () => {
           )}
         </section>
 
-        {/* Practice Calendar (Last 26 Weeks) */}
         <section className="lg:col-span-6 paper-card p-6 flex flex-col justify-between">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div>
@@ -677,7 +935,6 @@ export const ProgressPage: React.FC = () => {
         <QwertyHeatmap mode="heatmap" keyStats={keyStats} minSamples={8} />
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t border-[var(--line)]">
-          {/* Top 10 Slow Keys */}
           <div>
             <h3 className="mono-label text-[var(--text-muted)] mb-3">
               TOP 10 SLOWEST KEYS (MIN 8 SAMPLES)
@@ -713,7 +970,6 @@ export const ProgressPage: React.FC = () => {
             )}
           </div>
 
-          {/* Top 10 Error Keys */}
           <div>
             <h3 className="mono-label text-[var(--text-muted)] mb-3">
               TOP 10 ERROR-PRONE KEYS (MIN 8 SAMPLES)
@@ -751,52 +1007,7 @@ export const ProgressPage: React.FC = () => {
         </div>
       </section>
 
-      {/* 6. BADGES GRID */}
-      <section className="paper-card p-6">
-        <div className="mb-5">
-          <span className="mono-label text-[var(--text-muted)] block">MILESTONES</span>
-          <h2 className="h3-display mt-0.5">
-            Badges ({badges.length} / {BADGE_DEFINITIONS.length})
-          </h2>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {BADGE_DEFINITIONS.map((b) => {
-            const earned = badges.includes(b.id);
-            return (
-              <div
-                key={b.id}
-                className={`p-4 rounded-[6px] border transition-colors ${
-                  earned
-                    ? 'bg-[var(--card)] border-[var(--ink)]'
-                    : 'bg-[var(--paper)] border-dashed border-[var(--line)] opacity-65'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2 mb-2">
-                  <span
-                    className={
-                      earned
-                        ? 'keycap-accent px-2.5 py-0.5 text-xs'
-                        : 'keycap px-2.5 py-0.5 text-xs text-[var(--text-muted)]'
-                    }
-                  >
-                    {b.glyph}
-                  </span>
-                  <span className="mono-label text-[10px] text-[var(--text-muted)]">
-                    {earned ? 'EARNED' : 'LOCKED'}
-                  </span>
-                </div>
-                <h3 className="font-display font-bold text-base text-[var(--ink)]">
-                  {b.name}
-                </h3>
-                <p className="text-xs text-[var(--text-muted)] mt-1">{b.requirement}</p>
-              </div>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* 7. HISTORY: Last 50 tests in a sortable table */}
+      {/* 6. HISTORY */}
       <section className="paper-card p-6">
         <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
           <div>
@@ -850,7 +1061,7 @@ export const ProgressPage: React.FC = () => {
                       onClick={() => handleSort('level')}
                       className="inline-flex items-center gap-1 hover:text-[var(--ink)]"
                     >
-                      <span>DIFFICULTY</span>
+                      <span>LEVEL</span>
                       <ArrowUpDown className="w-3 h-3" />
                     </button>
                   </th>
@@ -891,7 +1102,7 @@ export const ProgressPage: React.FC = () => {
                         {catName}
                       </td>
                       <td className="py-3 px-4 tabular-nums">{item.duration}s</td>
-                      <td className="py-3 px-4 capitalize text-xs">{item.level}</td>
+                      <td className="py-3 px-4 text-xs">{getLevelLabel(item.level)}</td>
                       <td className="py-3 px-4 text-right font-semibold tabular-nums">
                         {item.netWpm}
                       </td>

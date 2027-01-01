@@ -31,6 +31,7 @@ export interface ModeConfig {
   language?: CodeLanguage;
   stopOnError?: boolean;
   drillKeys?: string[];
+  priorityLines?: string[];
 }
 
 export interface CharacterCounts {
@@ -38,6 +39,13 @@ export interface CharacterCounts {
   incorrect: number;
   extra: number;
   missed: number;
+}
+
+export interface PracticedLineRecord {
+  text: string;
+  itemId?: string;
+  accuracy: number;
+  mastered: boolean;
 }
 
 export interface TestResult {
@@ -66,6 +74,11 @@ export interface TestResult {
     title: string;
   } | null;
   newlyUnlockedBadges?: string[];
+  maxCombo?: number;
+  practicedLines?: PracticedLineRecord[];
+  newlyMasteredItemIds?: string[];
+  dailyChallengeCompleted?: boolean;
+  dailyChallengeBonusXp?: number;
 }
 
 export interface PersonalBestEntry {
@@ -89,6 +102,7 @@ export interface UserSettings {
   lineSpacing: LineSpacingOption;
   caretStyle: CaretStyle;
   keyboardOverlay: boolean;
+  learnPanelEnabled: boolean;
   soundEnabled: boolean;
   soundVolume: number; // 0 - 100
   stopOnError: boolean;
@@ -116,11 +130,33 @@ export interface LevelInfo {
   progressPercent: number;
 }
 
+export type BadgeCategory = 'speed' | 'consistency' | 'domain' | 'learning';
+export type BadgeTier = 'bronze' | 'silver' | 'gold';
+
 export interface BadgeDefinition {
   id: string;
   name: string;
   requirement: string;
   glyph: string;
+  category: BadgeCategory;
+  tier: BadgeTier;
+  target: number;
+  unit?: string;
+}
+
+export interface BadgeProgress {
+  badge: BadgeDefinition;
+  current: number;
+  target: number;
+  percent: number;
+  unlocked: boolean;
+}
+
+export interface QuizStats {
+  totalQuizzes: number;
+  totalQuestions: number;
+  totalCorrect: number;
+  perfectQuizzes: number;
 }
 
 export interface RankedKeyStat {
@@ -129,4 +165,25 @@ export interface RankedKeyStat {
   avgLatencyMs: number;
   errorRate: number; // 0 - 100
   errors: number;
+}
+
+export interface EngagementStats {
+  totalTests: number;
+  currentStreak: number;
+  longestStreak: number;
+  bestWpm: number;
+  bestCombo: number;
+  masteredItemIds: string[];
+  dailyChallengeDates: string[];
+  testsByCategory: Record<string, number>;
+  categoryBestWpm: Record<string, number>;
+  quizStats: QuizStats;
+}
+
+export interface ToastItem {
+  id: string;
+  kind: 'badge' | 'level' | 'daily' | 'mastery' | 'quiz';
+  title: string;
+  subtitle: string;
+  glyph: string;
 }

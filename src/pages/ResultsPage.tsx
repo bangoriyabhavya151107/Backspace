@@ -1,19 +1,48 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { motion } from 'motion/react';
-import { Award, BarChart2, Play, RotateCcw, X } from 'lucide-react';
-import { CATEGORIES } from '../data/content';
+import {
+  Award,
+  BarChart2,
+  Bookmark,
+  BookOpen,
+  CheckCircle2,
+  Flame,
+  Lightbulb,
+  Play,
+  RotateCcw,
+  X,
+  Zap,
+} from 'lucide-react';
+import {
+  CATEGORIES,
+  getContentItemById,
+  getContentItemByText,
+  getLevelLabel,
+  type ContentItem,
+} from '../data/content';
 import { BADGE_DEFINITIONS } from '../engine/scoring';
 import { QwertyHeatmap } from '../components/QwertyHeatmap';
+import { RecallQuizCard } from '../components/RecallQuizCard';
 import { ShareCardCanvas } from '../components/ShareCardCanvas';
 import { useApp } from '../context/AppContext';
 import { useDocumentMeta } from '../hooks/useDocumentMeta';
 
 export const ResultsPage: React.FC = () => {
-  useDocumentMeta('Test Results', 'Detailed typing test results, WPM chart, and slow-key latency breakdown.');
+  useDocumentMeta(
+    'Test Results',
+    'Detailed typing test results, WPM chart, slow-key latency breakdown, and interactive command recall quiz.'
+  );
 
   const navigate = useNavigate();
-  const { lastResult, keyStats, levelInfo } = useApp();
+  const {
+    lastResult,
+    keyStats,
+    levelInfo,
+    masteredItems,
+    bookmarkedItems,
+    toggleBookmark,
+  } = useApp();
   const [displayWpm, setDisplayWpm] = useState(0);
   const [heatmapScope, setHeatmapScope] = useState<'test' | 'all'>('test');
   const [hoveredSecond, setHoveredSecond] = useState<number | null>(null);
@@ -72,6 +101,27 @@ export const ResultsPage: React.FC = () => {
     return BADGE_DEFINITIONS.filter((b) =>
       lastResult.newlyUnlockedBadges!.includes(b.id)
     );
+  }, [lastResult]);
+
+  const practicedItems = useMemo(() => {
+    if (!lastResult?.practicedLines) return [];
+    const seen = new Set<string>();
+    const out: Array<{ item: ContentItem; accuracy: number; isNewMastery: boolean }> = [];
+    const newMasterySet = new Set(lastResult.newlyMasteredItemIds ?? []);
+
+    for (const line of lastResult.practicedLines) {
+      const item =
+        (line.itemId ? getContentItemById(line.itemId) : undefined) ??
+        getContentItemByText(line.text);
+      if (!item || seen.has(item.id)) continue;
+      seen.add(item.id);
+      out.push({
+        item,
+        accuracy: line.accuracy,
+        isNewMastery: newMasterySet.has(item.id),
+      });
+    }
+    return out;
   }, [lastResult]);
 
   if (!lastResult) {
@@ -135,24 +185,34 @@ export const ResultsPage: React.FC = () => {
               {categoryMeta.name}
             </span>
             <span aria-hidden="true">·</span>
-            <span className="capitalize">{lastResult.level}</span>
+            <span>{getLevelLabel(lastResult.level)}</span>
             <span aria-hidden="true">·</span>
             <span>{lastResult.duration}s test</span>
             <span aria-hidden="true">·</span>
-            <span>+{lastResult.xpEarned} XP</span>
+            <span className="text-[var(--accent-ink)] font-semibold">
+              +{lastResult.xpEarned} XP
+            </span>
           </div>
 
-          {lastResult.isPersonalBest && (
-            <div className="keycap px-3 py-1 text-xs font-semibold text-[var(--accent-ink)] border-[var(--accent)]">
-              <span>NEW PERSONAL BEST</span>
-              {lastResult.previousBestWpm !== null &&
-                lastResult.previousBestWpm !== undefined && (
-                  <span className="text-[var(--text-muted)] font-normal">
-                    (prev {lastResult.previousBestWpm} WPM)
-                  </span>
-                )}
-            </div>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {lastResult.dailyChallengeCompleted && (
+              <div className="keycap-accent px-3 py-1 text-xs">
+                <Flame className="w-3.5 h-3.5" />
+                <span>DAILY MISSION +{lastResult.dailyChallengeBonusXp ?? 75} XP</span>
+              </div>
+            )}
+            {lastResult.isPersonalBest && (
+              <div className="keycap px-3 py-1 text-xs font-semibold text-[var(--accent-ink)] border-[var(--accent)]">
+                <span>NEW PERSONAL BEST</span>
+                {lastResult.previousBestWpm !== null &&
+                  lastResult.previousBestWpm !== undefined && (
+                    <span className="text-[var(--text-muted)] font-normal">
+                      (prev {lastResult.previousBestWpm} WPM)
+                    </span>
+                  )}
+              </div>
+            )}
+          </div>
         </div>
 
         <div className="mt-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
@@ -227,7 +287,7 @@ export const ResultsPage: React.FC = () => {
           </div>
 
           {/* Secondary metrics breakdown */}
-          <div className="lg:col-span-7 grid grid-cols-2 sm:grid-cols-4 gap-4">
+          <div className="lg:col-span-7 grid grid-cols-2 sm:grid-cols-3 gap-3.5">
             <div className="p-3.5 border border-[var(--line)] rounded-[6px] bg-[var(--paper)]">
               <span className="mono-label text-[var(--text-muted)] block">RAW WPM</span>
               <span className="font-display font-bold text-2xl tabular-nums mt-1 block">
@@ -239,6 +299,14 @@ export const ResultsPage: React.FC = () => {
               <span className="mono-label text-[var(--text-muted)] block">CONSISTENCY</span>
               <span className="font-display font-bold text-2xl tabular-nums mt-1 block">
                 {lastResult.consistency}%
+              </span>
+            </div>
+
+            <div className="p-3.5 border border-[var(--line)] rounded-[6px] bg-[var(--paper)]">
+              <span className="mono-label text-[var(--text-muted)] block">MAX FLOW</span>
+              <span className="font-display font-bold text-2xl tabular-nums mt-1 inline-flex items-center gap-1 text-[var(--accent-ink)]">
+                <Zap className="w-4 h-4" />
+                {lastResult.maxCombo ?? 0}x
               </span>
             </div>
 
@@ -262,22 +330,46 @@ export const ResultsPage: React.FC = () => {
                 {lastResult.elapsedSeconds}s
               </span>
             </div>
+
+            <div className="p-3.5 border border-[var(--line)] rounded-[6px] bg-[var(--paper)]">
+              <span className="mono-label text-[var(--text-muted)] block">MASTERED</span>
+              <span className="font-display font-bold text-2xl tabular-nums mt-1 block text-[var(--success)]">
+                +{lastResult.newlyMasteredItemIds?.length ?? 0}
+              </span>
+            </div>
           </div>
         </div>
 
         {/* Unlocked Badges strip if any */}
         {unlockedBadgesMeta.length > 0 && (
-          <div className="mt-6 pt-5 border-t border-[var(--line)] flex flex-wrap items-center gap-3">
+          <div className="mt-6 pt-5 border-t border-[var(--line)] space-y-2.5">
             <span className="mono-label text-[var(--accent-ink)] flex items-center gap-1.5">
               <Award className="w-4 h-4" />
-              Badge unlocked:
+              Badges unlocked in this session:
             </span>
-            {unlockedBadgesMeta.map((b) => (
-              <span key={b.id} className="keycap px-3 py-1 text-xs font-semibold">
-                <span>[{b.glyph}]</span>
-                <span>{b.name}</span>
-              </span>
-            ))}
+            <div className="flex flex-wrap items-center gap-2.5">
+              {unlockedBadgesMeta.map((b) => (
+                <div
+                  key={b.id}
+                  className="paper-card border-[var(--ink)] px-3 py-2 flex items-center gap-2.5"
+                >
+                  <span className="keycap-accent px-2 py-0.5 text-xs font-bold">
+                    {b.glyph}
+                  </span>
+                  <div>
+                    <div className="text-xs font-display font-bold text-[var(--ink)]">
+                      {b.name}{' '}
+                      <span className="mono-label text-[10px] text-[var(--text-muted)] font-normal ml-1">
+                        {b.tier}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-[var(--text-muted)]">
+                      {b.requirement}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 
@@ -295,6 +387,10 @@ export const ResultsPage: React.FC = () => {
               <Play className="w-3.5 h-3.5" />
               <span>New test</span>
             </Link>
+            <Link to="/learn" className="keycap px-4 py-2.5 text-xs font-medium">
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>Learn Hub</span>
+            </Link>
             <Link to="/progress" className="keycap px-4 py-2.5 text-xs font-medium">
               <BarChart2 className="w-3.5 h-3.5" />
               <span>View progress</span>
@@ -302,6 +398,103 @@ export const ResultsPage: React.FC = () => {
           </div>
         </div>
       </section>
+
+      {/* INTERACTIVE QUICK RECALL QUIZ from lines just practiced */}
+      {practicedItems.length > 0 && (
+        <RecallQuizCard
+          items={practicedItems.map((p) => p.item)}
+          title="Quick Recall Quiz — What you just typed"
+          subtitle="Lock in muscle memory with conceptual understanding. Answer up to 3 questions from this session for bonus XP."
+          maxQuestions={Math.min(3, practicedItems.length)}
+          seedOffset={lastResult.timestamp % 10000}
+        />
+      )}
+
+      {/* WHAT YOU LEARNED RECAP */}
+      {practicedItems.length > 0 && (
+        <section className="paper-card p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <span className="mono-label text-[var(--text-muted)] block">
+                SESSION REVIEW
+              </span>
+              <h2 className="h3-display mt-0.5">
+                Concepts practiced ({practicedItems.length})
+              </h2>
+            </div>
+            <Link
+              to={`/learn?category=${lastResult.category === 'weak-keys' ? 'git' : lastResult.category}`}
+              className="keycap px-3.5 py-1.5 text-xs font-medium"
+            >
+              Open full track →
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {practicedItems.slice(0, 6).map(({ item, accuracy, isNewMastery }) => {
+              const isMastered = masteredItems.includes(item.id);
+              const isBookmarked = bookmarkedItems.includes(item.id);
+              return (
+                <div
+                  key={item.id}
+                  className="p-4 rounded-[6px] border border-[var(--line)] bg-[var(--paper)] flex flex-col justify-between gap-3"
+                >
+                  <div className="space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="font-display font-bold text-sm text-[var(--ink)]">
+                            {item.title}
+                          </h3>
+                          <span className="font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums">
+                            {accuracy}% acc
+                          </span>
+                          {isMastered && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-mono-code font-semibold text-[var(--success)]">
+                              <CheckCircle2 className="w-3 h-3" />
+                              {isNewMastery ? 'NEWLY MASTERED' : 'MASTERED'}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => toggleBookmark(item.id)}
+                        aria-label={isBookmarked ? 'Remove bookmark' : 'Bookmark concept'}
+                        className={`keycap p-1 shrink-0 ${
+                          isBookmarked
+                            ? 'border-[var(--accent)] text-[var(--accent-ink)]'
+                            : 'text-[var(--text-muted)]'
+                        }`}
+                      >
+                        <Bookmark className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <code className="block text-xs font-mono-code text-[var(--ink)] bg-[var(--card)] px-2.5 py-1.5 rounded-[4px] border border-[var(--line)] break-all">
+                      {item.text}
+                    </code>
+                    <p className="text-xs text-[var(--ink)] leading-relaxed">
+                      {item.explanation}
+                    </p>
+                    <div className="flex items-start gap-1.5 text-[11px] text-[var(--text-muted)]">
+                      <Lightbulb className="w-3.5 h-3.5 text-[var(--gold)] shrink-0 mt-0.5" />
+                      <span>{item.tip}</span>
+                    </div>
+                  </div>
+                  <div className="flex justify-end">
+                    <Link
+                      to={`/practice?drillLine=${item.id}&time=30`}
+                      className="text-[11px] font-mono-code text-[var(--accent-ink)] hover:underline"
+                    >
+                      Re-drill line →
+                    </Link>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* WPM PER SECOND SVG LINE CHART */}
       <section className="paper-card p-6">
@@ -329,7 +522,6 @@ export const ResultsPage: React.FC = () => {
             role="img"
             aria-label="WPM per second line chart"
           >
-            {/* Horizontal grid lines */}
             {[0, 0.5, 1].map((ratio) => {
               const val = Math.round(maxWpm * ratio);
               const y = getY(val);
@@ -357,7 +549,6 @@ export const ResultsPage: React.FC = () => {
               );
             })}
 
-            {/* Animated WPM line */}
             <motion.path
               d={linePath}
               fill="none"
@@ -368,7 +559,6 @@ export const ResultsPage: React.FC = () => {
               transition={{ duration: 0.8, ease: 'easeOut' }}
             />
 
-            {/* Data points and error baseline ticks */}
             {samples.map((s, idx) => {
               const cx = getX(idx);
               const cy = getY(s.netWpm);
@@ -379,7 +569,6 @@ export const ResultsPage: React.FC = () => {
                   onMouseLeave={() => setHoveredSecond(null)}
                   className="cursor-pointer"
                 >
-                  {/* Invisible wider hover column */}
                   <rect
                     x={cx - 10}
                     y={padT}
@@ -393,7 +582,6 @@ export const ResultsPage: React.FC = () => {
                     r={hoveredSecond === s.second ? 5 : 3}
                     fill={hoveredSecond === s.second ? 'var(--accent)' : 'var(--ink)'}
                   />
-                  {/* Error tick on baseline */}
                   {s.errorsInSecond > 0 && (
                     <line
                       x1={cx}

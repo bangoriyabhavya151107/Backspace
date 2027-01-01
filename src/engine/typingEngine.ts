@@ -1,4 +1,6 @@
+import { getContentItemByText } from '../data/content';
 import {
+  MASTERY_ACCURACY_THRESHOLD,
   calculateBackspaceScore,
   calculateConsistency,
   calculateLiveMetrics,
@@ -13,6 +15,7 @@ import type {
   KeystrokeEvent,
   ModeConfig,
   PerSecondSample,
+  PracticedLineRecord,
   TestResult,
 } from './types';
 
@@ -23,6 +26,8 @@ export interface EngineSnapshot {
   targetLines: string[];
   typedLines: string[];
   activeLineIndex: number;
+  activeLineTarget: string;
+  nextLineTarget: string;
   caretCol: number;
   elapsedMs: number;
   timeLeftSeconds: number;
@@ -30,6 +35,8 @@ export interface EngineSnapshot {
   rawWpm: number;
   accuracy: number;
   errors: number;
+  currentCombo: number;
+  maxCombo: number;
 }
 
 const IGNORED_KEYS = new Set([
@@ -82,6 +89,9 @@ export class TypingEngine {
   private endPerfTime: number | null = null;
   private lastKeystrokePerfTime: number | null = null;
   private lastSampledSecond = 0;
+  private currentCombo = 0;
+  private maxCombo = 0;
+  private lineKeystrokes: Array<{ total: number; correct: number }> = [];
 
   constructor(bank: string[], config: ModeConfig) {
     this.bank = bank.length > 0 ? [...bank] : ['git status'];
@@ -107,6 +117,20 @@ export class TypingEngine {
     this.endPerfTime = null;
     this.lastKeystrokePerfTime = null;
     this.lastSampledSecond = 0;
+    this.currentCombo = 0;
+    this.maxCombo = 0;
+    this.lineKeystrokes = [];
+
+    // Seed priority lines first when drilling specific concepts from Learn Hub
+    if (this.config.priorityLines && this.config.priorityLines.length > 0) {
+      for (const line of this.config.priorityLines) {
+        if (line && !this.targetLines.includes(line)) {
+          this.targetLines.push(line);
+          this.typedLines.push('');
+          this.lineKeystrokes.push({ total: 0, correct: 0 });
+        }
+      }
+    }
 
     // Seed initial 12 lines so 4-line viewport always has lookahead
     this.ensureLinesAhead(12);
@@ -130,6 +154,7 @@ export class TypingEngine {
       const nextLine = this.shuffledQueue.shift()!;
       this.targetLines.push(nextLine);
       this.typedLines.push('');
+      this.lineKeystrokes.push({ total: 0, correct: 0 });
     }
   }
 
@@ -163,6 +188,7 @@ export class TypingEngine {
     lineCommitted: boolean;
     finishedNow: boolean;
     wasCorrect?: boolean;
+    comboMilestone?: number;
   } {
     if (modifiers?.isComposing) {
       return { consumed: false, startedNow: false, lineCommitted: false, finishedNow: false };
@@ -228,6 +254,16 @@ export class TypingEngine {
           correct: isCleanCommit,
           latencyMs,
         });
+        let comboMilestone: number | undefined;
+        if (isCleanCommit) {
+          this.currentCombo++;
+          if (this.currentCombo > this.maxCombo) this.maxCombo = this.currentCombo;
+          if (this.currentCombo === 25 || this.currentCombo === 50 || this.currentCombo === 100) {
+            comboMilestone = this.currentCombo;
+          }
+        } else {
+          this.currentCombo = 0;
+        }
         this.activeLineIndex++;
         this.ensureLinesAhead(10);
         return {
@@ -236,9 +272,10 @@ export class TypingEngine {
           lineCommitted: true,
           finishedNow: false,
           wasCorrect: isCleanCommit,
+          comboMilestone,
         };
       } else {
-        // Pressing Enter before finishing the line is ignored unless they typed at least 1 char
+        // Pressing Enter before finishing the line is ignored
         return { consumed: true, startedNow, lineCommitted: false, finishedNow: false };
       }
     }
@@ -256,6 +293,25 @@ export class TypingEngine {
       correct: isCorrect,
       latencyMs,
     });
+
+    if (!this.lineKeystrokes[this.activeLineIndex]) {
+      this.lineKeystrokes[this.activeLineIndex] = { total: 0, correct: 0 };
+    }
+    this.lineKeystrokes[this.activeLineIndex].total += 1;
+    if (isCorrect) {
+      this.lineKeystrokes[this.activeLineIndex].correct += 1;
+    }
+
+    let comboMilestone: number | undefined;
+    if (isCorrect) {
+      this.currentCombo++;
+      if (this.currentCombo > this.maxCombo) this.maxCombo = this.currentCombo;
+      if (this.currentCombo === 25 || this.currentCombo === 50 || this.currentCombo === 100) {
+        comboMilestone = this.currentCombo;
+      }
+    } else {
+      this.currentCombo = 0;
+    }
 
     // If stopOnError is enabled and character is wrong, do not advance caret
     if (this.config.stopOnError && !isCorrect) {
@@ -279,11 +335,12 @@ export class TypingEngine {
       lineCommitted: false,
       finishedNow: false,
       wasCorrect: isCorrect,
+      comboMilestone,
     };
   }
 
   /**
-   * Called on a periodic interval (e.g. 250ms) to record per-second samples and check timer completion.
+   * Called on a periodic interval (e.g. 200ms) to record per-second samples and check timer completion.
    */
   public tick(nowPerf: number = performance.now()): { finishedNow: boolean } {
     if (this.status !== 'running' || this.startPerfTime === null) {
@@ -389,6 +446,8 @@ export class TypingEngine {
       targetLines: this.targetLines,
       typedLines: this.typedLines,
       activeLineIndex: this.activeLineIndex,
+      activeLineTarget: this.targetLines[this.activeLineIndex] ?? '',
+      nextLineTarget: this.targetLines[this.activeLineIndex + 1] ?? '',
       caretCol: currentTyped.length,
       elapsedMs,
       timeLeftSeconds,
@@ -396,6 +455,8 @@ export class TypingEngine {
       rawWpm: live.rawWpm,
       accuracy: live.accuracy,
       errors: live.errors,
+      currentCombo: this.currentCombo,
+      maxCombo: this.maxCombo,
     };
   }
 
@@ -426,7 +487,7 @@ export class TypingEngine {
 
     const consistency = calculateConsistency(this.perSecondSamples);
     const backspaceScore = calculateBackspaceScore(live.netWpm, live.accuracy);
-    const xpEarned = calculateXpForTest(backspaceScore);
+    const xpEarned = calculateXpForTest(backspaceScore, this.maxCombo);
 
     const testKeyStats: KeyStatsMap = {};
     const bigramDeltas: BigramStatsMap = {};
@@ -461,6 +522,35 @@ export class TypingEngine {
       }
     }
 
+    // Collect practiced lines & check mastery on each line touched
+    const practicedMap = new Map<string, PracticedLineRecord>();
+    for (let i = 0; i <= this.activeLineIndex && i < this.targetLines.length; i++) {
+      const text = this.targetLines[i];
+      const typed = this.typedLines[i] ?? '';
+      const lk = this.lineKeystrokes[i];
+      const isCommitted = i < this.activeLineIndex;
+      const reachedSubstantial =
+        isCommitted || (typed.length >= Math.min(text.length, Math.max(8, Math.floor(text.length * 0.7))));
+
+      if (!reachedSubstantial || !lk || lk.total === 0) continue;
+
+      const accuracy = Math.round((lk.correct / lk.total) * 100);
+      const item = getContentItemByText(text);
+      const mastered = isCommitted && accuracy >= MASTERY_ACCURACY_THRESHOLD;
+
+      const prev = practicedMap.get(text);
+      if (!prev || accuracy > prev.accuracy || (mastered && !prev.mastered)) {
+        practicedMap.set(text, {
+          text,
+          itemId: item?.id,
+          accuracy,
+          mastered,
+        });
+      }
+    }
+
+    const practicedLines = Array.from(practicedMap.values());
+
     // Spec: A test is saved only if at least 5 seconds were typed and at least 10 characters.
     const totalTypedChars = this.keystrokes.length;
     const shouldSave =
@@ -484,6 +574,8 @@ export class TypingEngine {
       perSecond: [...this.perSecondSamples],
       testKeyStats,
       xpEarned,
+      maxCombo: this.maxCombo,
+      practicedLines,
     };
 
     return { result, shouldSave, bigramDeltas };

@@ -1,9 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildRecallQuiz,
+  getAllContentItems,
+  getCategoryItems,
+  getContentItemById,
+  getContentItemByText,
+  getDailyChallenge,
+  getLevelLabel,
+} from '../data/content';
+import {
+  BADGE_DEFINITIONS,
   calculateBackspaceScore,
   calculateConsistency,
+  computeBadgeProgress,
   computeCharacterCounts,
+  computeMasterySummary,
   computeStreaks,
   getLevelInfo,
   rankErrorKeys,
@@ -17,6 +29,15 @@ import {
   getPersonalBests,
   getXp,
   getBadges,
+  getMasteredItems,
+  getBestCombo,
+  toggleBookmarkItem,
+  getBookmarkedItems,
+  recordQuizCompletion,
+  getQuizStats,
+  getDailyChallengeDates,
+  exportAllData,
+  importAllData,
 } from './storage';
 
 test('calculateBackspaceScore computes round(netWPM * (accuracy/100)^2)', () => {
@@ -85,47 +106,146 @@ test('rankSlowKeys and rankErrorKeys enforce minimum 8 samples', () => {
   assert.equal(errs[0].errorRate, 20);
 });
 
-test('TypingEngine processes keystrokes, backspace, line commits, and result building', () => {
-  const engine = new TypingEngine(['ls -la'], {
-    category: 'terminal',
+test('Content bank has 276 unique, fully annotated Beginner-to-Advanced items', () => {
+  const all = getAllContentItems();
+  assert.equal(all.length, 276);
+
+  const ids = new Set<string>();
+  const texts = new Set<string>();
+
+  for (const item of all) {
+    assert.ok(!ids.has(item.id), `Duplicate id: ${item.id}`);
+    ids.add(item.id);
+    assert.ok(!texts.has(item.text), `Duplicate text: ${item.text}`);
+    texts.add(item.text);
+    assert.ok(item.title.trim().length >= 5, `Short title on ${item.id}`);
+    assert.ok(item.explanation.trim().length >= 20, `Short explanation on ${item.id}`);
+    assert.ok(item.tip.trim().length >= 15, `Short tip on ${item.id}`);
+    assert.ok(item.tags.length >= 2, `Missing tags on ${item.id}`);
+    assert.equal(getContentItemById(item.id)?.text, item.text);
+    assert.equal(getContentItemByText(item.text)?.id, item.id);
+  }
+
+  assert.equal(getLevelLabel('easy'), 'Beginner');
+  assert.equal(getLevelLabel('medium'), 'Intermediate');
+  assert.equal(getLevelLabel('hard'), 'Advanced');
+  assert.equal(getCategoryItems('git', 'easy').length, 12);
+  assert.equal(getCategoryItems('code', 'hard', 'python').length, 12);
+});
+
+test('getDailyChallenge is deterministic per date and buildRecallQuiz produces valid options', () => {
+  const c1 = getDailyChallenge('2027-01-01');
+  const c2 = getDailyChallenge('2027-01-01');
+  assert.deepEqual(c1, c2);
+  assert.equal(c1.bonusXp, 75);
+
+  const gitItems = getCategoryItems('git', 'easy');
+  const quiz = buildRecallQuiz(gitItems, 3, 42);
+  assert.equal(quiz.length, 3);
+  for (const q of quiz) {
+    assert.equal(q.options.length, 4);
+    assert.ok(q.options.includes(q.correctOption));
+    assert.equal(new Set(q.options).size, 4);
+  }
+});
+
+test('BADGE_DEFINITIONS has 26 unique badges and computeBadgeProgress tracks live progress', () => {
+  assert.equal(BADGE_DEFINITIONS.length, 26);
+  const badgeIds = new Set(BADGE_DEFINITIONS.map((b) => b.id));
+  assert.equal(badgeIds.size, 26);
+
+  const progress = computeBadgeProgress(['first-test'], {
+    totalTests: 4,
+    currentStreak: 3,
+    longestStreak: 3,
+    bestWpm: 62,
+    bestCombo: 40,
+    masteredItemIds: ['git-easy-01', 'git-easy-02'],
+    dailyChallengeDates: [],
+    testsByCategory: { git: 2, terminal: 2 },
+    categoryBestWpm: { git: 62 },
+    quizStats: { totalQuizzes: 1, totalQuestions: 3, totalCorrect: 2, perfectQuizzes: 0 },
+  });
+
+  const first = progress.find((p) => p.badge.id === 'first-test')!;
+  assert.equal(first.unlocked, true);
+  assert.equal(first.percent, 100);
+
+  const ten = progress.find((p) => p.badge.id === '10-tests')!;
+  assert.equal(ten.unlocked, false);
+  assert.equal(ten.current, 4);
+  assert.equal(ten.percent, 40);
+
+  const summary = computeMasterySummary(['git-easy-01', 'git-easy-02']);
+  assert.equal(summary.totalMastered, 2);
+  assert.equal(summary.totalItems, 276);
+});
+
+test('TypingEngine tracks combos, priority lines, mastery, bookmarks, quizzes, and export/import', () => {
+  resetAllData();
+
+  const line = 'git status';
+  const engine = new TypingEngine(['git init', 'git add .'], {
+    category: 'git',
     duration: 30,
     level: 'easy',
+    priorityLines: [line],
   });
 
   assert.equal(engine.getStatus(), 'ready');
+  assert.equal(engine.getSnapshot().activeLineTarget, line);
 
-  const line = 'ls -la';
   let t = 1000;
   for (const ch of line) {
-    t += 120;
+    t += 600;
     engine.handleKeyDown(ch, t);
   }
   assert.equal(engine.getStatus(), 'running');
-  assert.equal(engine.getSnapshot(t).caretCol, 6);
+  assert.equal(engine.getSnapshot(t).currentCombo, 10);
 
-  // Commit line with Enter
-  t += 100;
+  // Commit line cleanly with Enter
+  t += 120;
   const commitRes = engine.handleKeyDown('Enter', t);
   assert.equal(commitRes.lineCommitted, true);
   assert.equal(engine.getSnapshot(t).activeLineIndex, 1);
+  assert.equal(engine.getSnapshot(t).maxCombo, 11);
 
-  // Type a few more chars and advance beyond 5 seconds so test qualifies to be saved
-  for (const ch of 'ls -la') {
-    t += 900;
-    engine.handleKeyDown(ch, t);
-  }
-
-  engine.finish(t + 1000);
+  engine.finish(t + 500);
   const { result, shouldSave } = engine.buildResult(Date.now());
   assert.equal(shouldSave, true);
   assert.equal(result.accuracy, 100);
-  assert.ok(result.netWpm > 0);
+  assert.equal(result.practicedLines?.[0]?.mastered, true);
 
-  resetAllData();
   const saved = saveCompletedTest(result);
   assert.equal(saved.isPersonalBest, true);
   assert.equal(getResults().length, 1);
   assert.ok(getXp() > 0);
   assert.ok(getBadges().includes('first-test'));
-  assert.ok(getPersonalBests()['terminal|30|easy']);
+  assert.ok(getBadges().includes('first-lesson'));
+  assert.ok(getMasteredItems().includes('git-easy-01'));
+  assert.equal(getBestCombo(), 11);
+  assert.ok(getPersonalBests()['git|30|easy']);
+
+  // Bookmarks
+  const afterAdd = toggleBookmarkItem('git-easy-01');
+  assert.deepEqual(afterAdd, ['git-easy-01']);
+  assert.deepEqual(getBookmarkedItems(), ['git-easy-01']);
+  toggleBookmarkItem('git-easy-01');
+  assert.deepEqual(getBookmarkedItems(), []);
+
+  // Quiz completion unlocks quiz-ace on perfect score
+  const quizOutcome = recordQuizCompletion(3, 3);
+  assert.equal(quizOutcome.xpEarned, 45);
+  assert.equal(getQuizStats().perfectQuizzes, 1);
+  assert.ok(getBadges().includes('quiz-ace'));
+
+  // Export & import preserves all new fields
+  const backup = exportAllData();
+  resetAllData();
+  assert.equal(getMasteredItems().length, 0);
+  const importRes = importAllData(backup);
+  assert.equal(importRes.ok, true);
+  assert.ok(getMasteredItems().includes('git-easy-01'));
+  assert.equal(getQuizStats().perfectQuizzes, 1);
+  assert.equal(getDailyChallengeDates().length, 0);
 });

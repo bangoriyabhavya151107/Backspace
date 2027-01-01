@@ -247,6 +247,31 @@ export const SettingsPage: React.FC = () => {
           </button>
         </div>
 
+        {/* Learn-while-typing panel on/off */}
+        <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-[var(--line)]">
+          <div>
+            <div className="font-medium text-[var(--ink)]">Learn-while-typing hints</div>
+            <p className="text-sm text-[var(--text-muted)]">
+              Show live command explanations, pro tips, and concept tags below the typing arena.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={settings.learnPanelEnabled}
+            onClick={() =>
+              updateSettings({ learnPanelEnabled: !settings.learnPanelEnabled })
+            }
+            className={`keycap px-4 py-1.5 text-xs font-semibold ${
+              settings.learnPanelEnabled
+                ? 'bg-[var(--ink)] text-[var(--paper)] border-[var(--ink)]'
+                : 'text-[var(--text-muted)]'
+            }`}
+          >
+            {settings.learnPanelEnabled ? 'On' : 'Off'}
+          </button>
+        </div>
+
         {/* Key sound on/off + volume */}
         <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-[var(--line)]">
           <div>

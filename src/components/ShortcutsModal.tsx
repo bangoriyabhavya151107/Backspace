@@ -21,6 +21,7 @@ export const ShortcutsModal: React.FC = () => {
 
   const globalShortcuts = [
     { keys: ['g', 'p'], desc: 'Go to Practice' },
+    { keys: ['g', 'l'], desc: 'Go to Learn Hub' },
     { keys: ['g', 's'], desc: 'Go to Progress & Stats' },
     { keys: ['t'], desc: 'Cycle theme (Light / Dark / System)' },
     { keys: ['?'], desc: 'Open or close this shortcuts dialog' },

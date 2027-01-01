@@ -1,4 +1,7 @@
+import { getDailyChallenge } from '../data/content';
 import {
+  DAILY_CHALLENGE_BONUS_XP,
+  QUIZ_XP_PER_CORRECT,
   computeStreaks,
   evaluateBadges,
   formatLocalDateIso,
@@ -8,12 +11,13 @@ import type {
   BigramStatsMap,
   KeyStatsMap,
   PersonalBestEntry,
+  QuizStats,
   TestResult,
   UserSettings,
 } from './types';
 
 export const STORAGE_NAMESPACE = 'backspace:v1:';
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 export const MAX_SAVED_RESULTS = 500;
 
 interface VersionedEnvelope<T> {
@@ -30,6 +34,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   lineSpacing: 'normal',
   caretStyle: 'block',
   keyboardOverlay: false,
+  learnPanelEnabled: true,
   soundEnabled: false,
   soundVolume: 60,
   stopOnError: false,
@@ -38,6 +43,13 @@ export const DEFAULT_SETTINGS: UserSettings = {
   lastDuration: 60,
   lastLevel: 'medium',
   lastLanguage: 'js',
+};
+
+export const DEFAULT_QUIZ_STATS: QuizStats = {
+  totalQuizzes: 0,
+  totalQuestions: 0,
+  totalCorrect: 0,
+  perfectQuizzes: 0,
 };
 
 function readKey<T>(key: string, fallback: T): T {
@@ -127,12 +139,108 @@ export function getPersonalBests(): Record<string, PersonalBestEntry> {
   return readKey<Record<string, PersonalBestEntry>>('personalBests', {});
 }
 
+export function getMasteredItems(): string[] {
+  return readKey<string[]>('masteredItems', []);
+}
+
+export function getBookmarkedItems(): string[] {
+  return readKey<string[]>('bookmarkedItems', []);
+}
+
+export function getQuizStats(): QuizStats {
+  const saved = readKey<Partial<QuizStats>>('quizStats', {});
+  return { ...DEFAULT_QUIZ_STATS, ...saved };
+}
+
+export function getDailyChallengeDates(): string[] {
+  return readKey<string[]>('dailyChallengeDates', []);
+}
+
+export function getBestCombo(): number {
+  return readKey<number>('bestCombo', 0);
+}
+
+export function getTestsByCategory(): Record<string, number> {
+  return readKey<Record<string, number>>('testsByCategory', {});
+}
+
+export function getCategoryBestWpm(): Record<string, number> {
+  return readKey<Record<string, number>>('categoryBestWpm', {});
+}
+
 export function getNotifyEmail(): string {
   return readKey<string>('notifyEmail', '');
 }
 
 export function saveNotifyEmail(email: string): void {
   writeKey('notifyEmail', email);
+}
+
+export function toggleBookmarkItem(itemId: string): string[] {
+  const current = getBookmarkedItems();
+  const next = current.includes(itemId)
+    ? current.filter((id) => id !== itemId)
+    : [...current, itemId];
+  writeKey('bookmarkedItems', next);
+  return next;
+}
+
+export function recordQuizCompletion(
+  correctCount: number,
+  totalCount: number
+): {
+  quizStats: QuizStats;
+  xpEarned: number;
+  newlyUnlockedBadges: string[];
+  leveledUpTo: { level: number; title: string } | null;
+} {
+  const current = getQuizStats();
+  const isPerfect = totalCount > 0 && correctCount === totalCount;
+  const updated: QuizStats = {
+    totalQuizzes: current.totalQuizzes + 1,
+    totalQuestions: current.totalQuestions + totalCount,
+    totalCorrect: current.totalCorrect + correctCount,
+    perfectQuizzes: current.perfectQuizzes + (isPerfect ? 1 : 0),
+  };
+  writeKey('quizStats', updated);
+
+  const xpEarned = Math.max(0, correctCount * QUIZ_XP_PER_CORRECT);
+  const oldXp = getXp();
+  const oldLevel = getLevelInfo(oldXp);
+  const newXp = oldXp + xpEarned;
+  const newLevel = getLevelInfo(newXp);
+  writeKey('xp', newXp);
+
+  const leveledUpTo =
+    newLevel.level > oldLevel.level
+      ? { level: newLevel.level, title: newLevel.title }
+      : null;
+
+  const existingBadges = getBadges();
+  const results = getResults();
+  const { currentStreak, longestStreak } = computeStreaks(getStreakDates());
+
+  const newlyUnlockedBadges = evaluateBadges(
+    null,
+    results.length,
+    currentStreak,
+    longestStreak,
+    existingBadges,
+    {
+      bestCombo: getBestCombo(),
+      masteredItemIds: getMasteredItems(),
+      dailyChallengeDates: getDailyChallengeDates(),
+      testsByCategory: getTestsByCategory(),
+      categoryBestWpm: getCategoryBestWpm(),
+      quizStats: updated,
+    }
+  );
+
+  if (newlyUnlockedBadges.length > 0) {
+    writeKey('badges', Array.from(new Set([...existingBadges, ...newlyUnlockedBadges])));
+  }
+
+  return { quizStats: updated, xpEarned, newlyUnlockedBadges, leveledUpTo };
 }
 
 export function saveCompletedTest(
@@ -144,6 +252,12 @@ export function saveCompletedTest(
   const bigramStats = getBigramStats();
   const streakDates = getStreakDates();
   const personalBests = getPersonalBests();
+  const masteredItems = getMasteredItems();
+  const dailyChallengeDates = getDailyChallengeDates();
+  const testsByCategory = { ...getTestsByCategory() };
+  const categoryBestWpm = { ...getCategoryBestWpm() };
+  const quizStats = getQuizStats();
+  const prevBestCombo = getBestCombo();
   const oldXp = getXp();
   const oldLevelInfo = getLevelInfo(oldXp);
   const existingBadges = getBadges();
@@ -208,7 +322,47 @@ export function saveCompletedTest(
     };
   }
 
-  // 4. Streak dates: a day counts if at least one test of 30 seconds or longer was completed
+  // 4. Update category counters & best accurate WPM
+  testsByCategory[result.category] = (testsByCategory[result.category] ?? 0) + 1;
+  if (result.accuracy >= 95 && result.netWpm > (categoryBestWpm[result.category] ?? 0)) {
+    categoryBestWpm[result.category] = result.netWpm;
+  }
+
+  // 5. Update best combo
+  const nextBestCombo = Math.max(prevBestCombo, result.maxCombo ?? 0);
+
+  // 6. Update mastered items from cleanly committed lines
+  const masteredSet = new Set(masteredItems);
+  const newlyMasteredItemIds: string[] = [];
+  if (result.practicedLines) {
+    for (const line of result.practicedLines) {
+      if (line.mastered && line.itemId && !masteredSet.has(line.itemId)) {
+        masteredSet.add(line.itemId);
+        newlyMasteredItemIds.push(line.itemId);
+      }
+    }
+  }
+  const updatedMasteredItems = Array.from(masteredSet);
+
+  // 7. Daily Challenge completion check
+  const challenge = getDailyChallenge(result.dateIso);
+  let dailyChallengeCompleted = false;
+  let dailyChallengeBonusXp = 0;
+  if (
+    !dailyChallengeDates.includes(result.dateIso) &&
+    result.category === challenge.category &&
+    result.level === challenge.level &&
+    result.duration >= challenge.duration &&
+    result.elapsedSeconds >= challenge.duration - 2 &&
+    result.netWpm >= challenge.targetWpm &&
+    result.accuracy >= challenge.targetAccuracy
+  ) {
+    dailyChallengeCompleted = true;
+    dailyChallengeBonusXp = DAILY_CHALLENGE_BONUS_XP;
+    dailyChallengeDates.push(result.dateIso);
+  }
+
+  // 8. Streak dates: a day counts if at least one test of 30 seconds or longer was completed
   if (result.elapsedSeconds >= 28 && result.duration >= 30) {
     if (!streakDates.includes(result.dateIso)) {
       streakDates.push(result.dateIso);
@@ -220,34 +374,52 @@ export function saveCompletedTest(
     formatLocalDateIso(result.timestamp)
   );
 
-  // 5. XP & Level up check
-  const newXp = oldXp + result.xpEarned;
+  // 9. XP & Level up check (includes mastery + daily challenge bonuses)
+  const masteryBonusXp = newlyMasteredItemIds.length * 5;
+  const totalXpEarned = result.xpEarned + dailyChallengeBonusXp + masteryBonusXp;
+  const newXp = oldXp + totalXpEarned;
   const newLevelInfo = getLevelInfo(newXp);
   const leveledUpTo =
     newLevelInfo.level > oldLevelInfo.level
       ? { level: newLevelInfo.level, title: newLevelInfo.title }
       : null;
 
-  // 6. Badges check
+  // 10. Badges check across all 26 badges
   const allResultsCount = results.length + 1;
+  const enrichedPreBadge: TestResult = {
+    ...result,
+    xpEarned: totalXpEarned,
+    dailyChallengeCompleted,
+    dailyChallengeBonusXp,
+  };
+
   const newlyUnlockedBadges = evaluateBadges(
-    result,
+    enrichedPreBadge,
     allResultsCount,
     currentStreak,
     longestStreak,
-    existingBadges
+    existingBadges,
+    {
+      bestCombo: nextBestCombo,
+      masteredItemIds: updatedMasteredItems,
+      dailyChallengeDates,
+      testsByCategory,
+      categoryBestWpm,
+      quizStats,
+    }
   );
   const updatedBadges = Array.from(
     new Set([...existingBadges, ...newlyUnlockedBadges])
   );
 
   const enrichedResult: TestResult = {
-    ...result,
+    ...enrichedPreBadge,
     isPersonalBest,
     previousBestWpm,
     previousBestScore,
     leveledUpTo,
     newlyUnlockedBadges,
+    newlyMasteredItemIds,
   };
 
   const updatedResults = [enrichedResult, ...results].slice(0, MAX_SAVED_RESULTS);
@@ -257,6 +429,11 @@ export function saveCompletedTest(
   writeKey('bigramStats', bigramStats);
   writeKey('streakDates', streakDates);
   writeKey('personalBests', personalBests);
+  writeKey('masteredItems', updatedMasteredItems);
+  writeKey('dailyChallengeDates', dailyChallengeDates);
+  writeKey('bestCombo', nextBestCombo);
+  writeKey('testsByCategory', testsByCategory);
+  writeKey('categoryBestWpm', categoryBestWpm);
   writeKey('xp', newXp);
   writeKey('badges', updatedBadges);
 
@@ -281,6 +458,13 @@ export interface ExportDataPayload {
   xp: number;
   badges: string[];
   personalBests: Record<string, PersonalBestEntry>;
+  masteredItems?: string[];
+  bookmarkedItems?: string[];
+  quizStats?: QuizStats;
+  dailyChallengeDates?: string[];
+  bestCombo?: number;
+  testsByCategory?: Record<string, number>;
+  categoryBestWpm?: Record<string, number>;
 }
 
 export function exportAllData(): string {
@@ -295,6 +479,13 @@ export function exportAllData(): string {
     xp: getXp(),
     badges: getBadges(),
     personalBests: getPersonalBests(),
+    masteredItems: getMasteredItems(),
+    bookmarkedItems: getBookmarkedItems(),
+    quizStats: getQuizStats(),
+    dailyChallengeDates: getDailyChallengeDates(),
+    bestCombo: getBestCombo(),
+    testsByCategory: getTestsByCategory(),
+    categoryBestWpm: getCategoryBestWpm(),
   };
   return JSON.stringify(payload, null, 2);
 }
@@ -317,6 +508,15 @@ export function importAllData(jsonString: string): { ok: boolean; error?: string
     if (typeof parsed.xp === 'number') writeKey('xp', parsed.xp);
     if (Array.isArray(parsed.badges)) writeKey('badges', parsed.badges);
     if (parsed.personalBests) writeKey('personalBests', parsed.personalBests);
+    if (Array.isArray(parsed.masteredItems)) writeKey('masteredItems', parsed.masteredItems);
+    if (Array.isArray(parsed.bookmarkedItems)) writeKey('bookmarkedItems', parsed.bookmarkedItems);
+    if (parsed.quizStats) writeKey('quizStats', parsed.quizStats);
+    if (Array.isArray(parsed.dailyChallengeDates)) {
+      writeKey('dailyChallengeDates', parsed.dailyChallengeDates);
+    }
+    if (typeof parsed.bestCombo === 'number') writeKey('bestCombo', parsed.bestCombo);
+    if (parsed.testsByCategory) writeKey('testsByCategory', parsed.testsByCategory);
+    if (parsed.categoryBestWpm) writeKey('categoryBestWpm', parsed.categoryBestWpm);
 
     return { ok: true };
   } catch (err) {
@@ -337,6 +537,13 @@ export function resetAllData(): void {
     'xp',
     'badges',
     'personalBests',
+    'masteredItems',
+    'bookmarkedItems',
+    'quizStats',
+    'dailyChallengeDates',
+    'bestCombo',
+    'testsByCategory',
+    'categoryBestWpm',
     'notifyEmail',
   ];
   for (const key of keys) {
