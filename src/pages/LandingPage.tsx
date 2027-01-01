@@ -310,7 +310,7 @@ export const LandingPage: React.FC = () => {
               </h1>
 
               <p className="text-lg sm:text-xl text-[var(--ink)] max-w-xl leading-relaxed">
-                Practice git, terminal, Docker, SQL, code and AI prompts. Find the keys that slow you down and fix them.
+                Build real muscle memory on 276 annotated git, terminal, Docker, SQL, code, and AI prompt commands — learn what every flag does from Beginner to Advanced while you type faster.
               </p>
 
               <div className="flex flex-wrap items-center gap-3.5 pt-2">
@@ -320,21 +320,21 @@ export const LandingPage: React.FC = () => {
                 >
                   Start typing, it's free
                 </Link>
-                <a
-                  href="#how-it-works"
+                <Link
+                  to="/learn"
                   className="keycap px-5 py-3.5 text-sm font-medium"
                 >
-                  See how it works
-                </a>
+                  Explore Learn Hub
+                </Link>
               </div>
 
               {/* Three mono microfacts */}
               <div className="pt-2 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-mono-code text-[var(--text-muted)]">
-                <span>No account</span>
+                <span>276 annotated commands</span>
                 <span aria-hidden="true">·</span>
-                <span>Works offline</span>
+                <span>26 milestone badges</span>
                 <span aria-hidden="true">·</span>
-                <span>Your data stays on your device</span>
+                <span>100% offline &amp; private</span>
               </div>
             </div>
 
@@ -850,9 +850,9 @@ export const LandingPage: React.FC = () => {
           >
             <div>
               <span className="mono-label text-[var(--text-muted)] block">
-                05 · COMPLEXITY
+                05 · PROGRESSION
               </span>
-              <h3 className="h3-display mt-2">Easy, Medium, Hard</h3>
+              <h3 className="h3-display mt-2">Beginner → Advanced</h3>
             </div>
 
             <div className="mt-4 space-y-2 text-xs font-mono-code">

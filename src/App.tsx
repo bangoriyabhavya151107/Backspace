@@ -7,6 +7,7 @@ import {
   useNavigate,
 } from 'react-router-dom';
 import { motion } from 'motion/react';
+import { AchievementToast } from './components/AchievementToast';
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
 import { ShortcutsModal } from './components/ShortcutsModal';
@@ -15,6 +16,9 @@ import { LandingPage } from './pages/LandingPage';
 import { PracticePage } from './pages/PracticePage';
 import { ResultsPage } from './pages/ResultsPage';
 
+const LearnPage = lazy(() =>
+  import('./pages/LearnPage').then((m) => ({ default: m.LearnPage }))
+);
 const ProgressPage = lazy(() =>
   import('./pages/ProgressPage').then((m) => ({ default: m.ProgressPage }))
 );
@@ -100,6 +104,12 @@ const AppShell: React.FC = () => {
           navigate('/practice');
           return;
         }
+        if (e.key === 'l' || e.key === 'L') {
+          e.preventDefault();
+          lastGTimeRef.current = 0;
+          navigate('/learn');
+          return;
+        }
         if (e.key === 's' || e.key === 'S') {
           e.preventDefault();
           lastGTimeRef.current = 0;
@@ -148,6 +158,7 @@ const AppShell: React.FC = () => {
             <Routes>
               <Route path="/" element={<LandingPage />} />
               <Route path="/practice" element={<PracticePage />} />
+              <Route path="/learn" element={<LearnPage />} />
               <Route path="/results" element={<ResultsPage />} />
               <Route path="/progress" element={<ProgressPage />} />
               <Route path="/leaderboard" element={<LeaderboardPage />} />
@@ -165,6 +176,7 @@ const AppShell: React.FC = () => {
 
       <Footer />
       <ShortcutsModal />
+      <AchievementToast />
     </div>
   );
 };

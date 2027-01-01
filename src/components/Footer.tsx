@@ -50,6 +50,11 @@ export const Footer: React.FC = () => {
                 </Link>
               </li>
               <li>
+                <Link to="/learn" className="text-[var(--ink)] hover:underline">
+                  Learn Hub
+                </Link>
+              </li>
+              <li>
                 <Link to="/progress" className="text-[var(--ink)] hover:underline">
                   Progress
                 </Link>
